@@ -1,8 +1,8 @@
 # tprint for TATTMUSE / Phomemo A285M
 
-Print PDFs on the **A285M** portable thermal printer from the macOS command line. `tprint` connects directly over USB; it needs no vendor driver, CUPS queue, or Python dependencies.
+Print PDFs on the **A285M** portable thermal printer from the macOS command line. `tprint` connects directly over USB or Bluetooth Classic (SPP); it needs no vendor driver, CUPS queue, or Python dependencies.
 
-This is an independent tool tested on the TATTMUSE / Phomemo A285M. Bluetooth is not supported, and compatibility with other models has not been verified.
+This is an independent tool tested on the TATTMUSE / Phomemo A285M. USB printing, Bluetooth discovery/status, and a Bluetooth A4 test-page print have been verified on hardware, with the Bluetooth test-page output confirmed by the user. Compatibility with other models has not been verified.
 
 ## Build and install
 
@@ -39,6 +39,23 @@ tprint print label.pdf -p 110x146 --media gap -s actual --dither threshold
 By default, `print` uses A4, automatic orientation, and fit-to-page scaling. Preview uses the same raster as printing. The `-o` path is used as-is for one page; multiple pages get numbered filenames starting at `1`, even when the source selection starts later. Existing previews with those names are replaced. `tprint --help` lists all options.
 
 For shipping labels, match the loaded paper size, preserve the intended scale, and check the preview for cropped or fuzzy barcodes. Try a single copy first and scan the printed barcode before printing more.
+
+## Bluetooth
+
+Turn the printer on and disconnect any phone app or other utility using it. Enable Bluetooth on the Mac and allow your terminal or IDE in **System Settings > Privacy & Security > Bluetooth** if prompted.
+
+```sh
+# Scan nearby A285M printers; prints a Bluetooth MAC address and device name.
+tprint discover
+
+# Substitute the address from discovery. Colons and hyphens are both accepted.
+tprint status --bluetooth XX:XX:XX:XX:XX:XX
+tprint print invoice.pdf --bluetooth XX:XX:XX:XX:XX:XX
+```
+
+USB remains the default. `--bluetooth` also works with `testpage` and `calibrate-feed`; preview and `--dry-run` never open either connection. The address is a Bluetooth Classic MAC address, not a BLE UUID. The CLI discovers the serial channel via SDP rather than assuming channel 1; pairing ahead of time is not required on the tested A285M. Discovery only lists names containing `A285M`; printing commands do not automatically discover or select a Bluetooth printer.
+
+Status was verified on an A285M-Q672: battery, paper, cover, temperature, firmware, and serial responses work over RFCOMM. The Bluetooth print path currently sends the same uncompressed raster commands as USB, chunked to the negotiated RFCOMM MTU with flow control. The vendor driver uses LZO compression over Bluetooth; compressed transfers are not implemented. Bluetooth verification so far covers a single A4 test page; other paper sizes and longer jobs have not yet been physically checked. Do not automatically retry failed jobs: output may be partial.
 
 ## Calibration and troubleshooting
 

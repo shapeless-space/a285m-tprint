@@ -23,7 +23,7 @@ public enum PrintJob {
     }
 
     /// Sends pages to the printer. Checks paper/cover first and waits for the printer to be idle between pages.
-    public static func run(_ pages: [MonoBitmap], options: PrintOptions, printer: USBPrinter,
+    public static func run(_ pages: [MonoBitmap], options: PrintOptions, printer: any PrinterConnection,
                            onEvent: @escaping (PrintEvent) -> Void = { _ in }) throws {
         let status = try printer.status()
         onEvent(.status(status))
@@ -50,7 +50,7 @@ public enum PrintJob {
         if options.media == .continuous, options.feedAfterMM > 0, let last = sequence.last {
             try printer.write(PrinterCommand.uncompressed + PrinterCommand.blankFeed(mm: options.feedAfterMM, widthBytes: last.widthBytes))
         }
-        _ = try printer.waitUntilIdle()
+        guard try printer.waitUntilIdle() else { throw PrinterError.notReady("printer stayed busy after sending") }
         onEvent(.finished)
     }
 }

@@ -3,16 +3,18 @@ import PDFKit
 import ThermalKit
 
 let usage = """
-tprint – print PDFs on the TATTMUSE / Phomemo A285M A4 thermal printer (USB)
+tprint – print PDFs on the TATTMUSE / Phomemo A285M A4 thermal printer (USB / Bluetooth Classic)
 
 USAGE
   tprint print <file.pdf> [options]     Print a PDF
   tprint preview <file.pdf> -o out.png  Render what would be printed (no printer needed)
   tprint testpage [options]             Print a calibration page (rulers, gray steps)
-  tprint status                         Show printer status and identifiers
+  tprint status [options]               Show printer status and identifiers
+  tprint discover                       Find nearby Bluetooth A285M printers
   tprint calibrate-feed [options]       Print a strip to measure the head-to-tear-bar distance
 
 OPTIONS
+      --bluetooth <address>  use Bluetooth SPP instead of USB (XX:XX:XX:XX:XX:XX)
   -p, --paper <size>        a4 (default), letter, 110x146, 80x106, 53x70 or WxH in mm
   -O, --orientation <o>     auto (default) | portrait | landscape
   -s, --scale <mode>        fit (default) | fill | actual | <percent>, e.g. 80
@@ -32,6 +34,9 @@ OPTIONS
 
 EXAMPLES
   tprint print invoice.pdf
+  tprint discover
+  tprint status --bluetooth AA:BB:CC:DD:EE:FF
+  tprint print invoice.pdf --bluetooth AA:BB:CC:DD:EE:FF
   tprint print slides.pdf -O landscape --pages 2-4 -d dark
   tprint print label.pdf -p 110x146 --media gap -s actual
   tprint preview doc.pdf -O landscape -o /tmp/p.png
@@ -44,9 +49,10 @@ func fail(_ msg: String) -> Never {
     exit(1)
 }
 
-func parseOptions(_ args: inout [String]) throws -> (PrintOptions, String?) {
+func parseOptions(_ args: inout [String]) throws -> (PrintOptions, String?, String?) {
     var o = PrintOptions()
     var output: String?
+    var bluetooth: String?
     var rest: [String] = []
     var i = 0
     func value(_ flag: String) throws -> String {
@@ -57,6 +63,13 @@ func parseOptions(_ args: inout [String]) throws -> (PrintOptions, String?) {
     while i < args.count {
         let a = args[i]
         switch a {
+        case "--bluetooth":
+            guard bluetooth == nil else { throw CLIError("--bluetooth may only be specified once") }
+            let v = try value(a)
+            guard let address = BluetoothPrinter.normalizedAddress(v) else {
+                throw CLIError("bad Bluetooth address '\(v)'; use XX:XX:XX:XX:XX:XX from tprint discover")
+            }
+            bluetooth = address
         case "-p", "--paper":
             let v = try value(a); guard let p = PaperSize.parse(v) else { throw CLIError("unknown paper '\(v)'") }
             guard mmToDots(p.widthMM) <= maxPrintWidthDots else { throw CLIError("paper wider than 216 mm print head") }
@@ -104,7 +117,7 @@ func parseOptions(_ args: inout [String]) throws -> (PrintOptions, String?) {
         i += 1
     }
     args = rest
-    return (o, output)
+    return (o, output, bluetooth)
 }
 
 func writePreviews(_ pages: [MonoBitmap], to path: String) throws {
@@ -117,8 +130,13 @@ func writePreviews(_ pages: [MonoBitmap], to path: String) throws {
     }
 }
 
-func printPages(_ pages: [MonoBitmap], options: PrintOptions) throws {
-    let printer = try USBPrinter()
+func openPrinter(bluetooth: String?) throws -> any PrinterConnection {
+    if let bluetooth { return try BluetoothPrinter(address: bluetooth) }
+    return try USBPrinter()
+}
+
+func printPages(_ pages: [MonoBitmap], options: PrintOptions, bluetooth: String?) throws {
+    let printer = try openPrinter(bluetooth: bluetooth)
     var lastPct = -1
     try PrintJob.run(pages, options: options, printer: printer) { event in
         switch event {
@@ -143,10 +161,17 @@ args.removeFirst()
 
 do {
     switch command {
+    case "discover":
+        guard args.isEmpty else { throw CLIError("discover takes no arguments") }
+        let printers = try BluetoothPrinter.discover()
+        if printers.isEmpty { print("No Bluetooth A285M printers found. Check power and disconnect other apps.") }
+        for printer in printers { print("\(printer.address)  \(printer.name)") }
     case "status":
-        print(try USBPrinter().status())
+        let (_, _, bluetooth) = try parseOptions(&args)
+        guard args.isEmpty else { throw CLIError("status takes no positional arguments") }
+        print(try openPrinter(bluetooth: bluetooth).status())
     case "print", "preview":
-        let (options, output) = try parseOptions(&args)
+        let (options, output, bluetooth) = try parseOptions(&args)
         guard let file = args.first else { throw CLIError("missing PDF file") }
         let doc = try PDFRenderer.open(URL(fileURLWithPath: file))
         let pages = try PDFRenderer.prepare(doc, options: options)
@@ -155,19 +180,19 @@ do {
             try writePreviews(pages, to: output ?? "preview.png")
         } else {
             if let output { try writePreviews(pages, to: output) }
-            try printPages(pages, options: options)
+            try printPages(pages, options: options, bluetooth: bluetooth)
         }
     case "testpage":
         let dryRun = args.contains("--dry-run")
         args.removeAll { $0 == "--dry-run" }
-        let (options, output) = try parseOptions(&args)
+        let (options, output, bluetooth) = try parseOptions(&args)
         let pages = try PDFRenderer.prepare(TestPage.make(paper: options.paper), options: options)
         if let output { try writePreviews(pages, to: output) }
-        if !dryRun { try printPages(pages, options: options) }
+        if !dryRun { try printPages(pages, options: options, bluetooth: bluetooth) }
     case "calibrate-feed":
         let dryRun = args.contains("--dry-run")
         args.removeAll { $0 == "--dry-run" }
-        var (options, output) = try parseOptions(&args)
+        var (options, output, bluetooth) = try parseOptions(&args)
         options.feedAfterMM = 0
         options.scaling = .actual
         options.orientation = .portrait
@@ -176,7 +201,7 @@ do {
         let pages = try PDFRenderer.prepare(TestPage.feedCalibration(paperWidthMM: options.paper.widthMM), options: options)
         if let output { try writePreviews(pages, to: output) }
         if dryRun { exit(0) }
-        try printPages(pages, options: options)
+        try printPages(pages, options: options, bluetooth: bluetooth)
         print("Read the number at the tear edge and pass it as --feed <mm>.")
     case "-h", "--help", "help":
         print(usage)

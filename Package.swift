@@ -12,6 +12,7 @@ let package = Package(
             name: "ThermalKit",
             linkerSettings: [
                 .linkedFramework("IOKit"),
+                .linkedFramework("IOBluetooth"),
                 .linkedFramework("IOUSBHost"),
                 .linkedFramework("PDFKit"),
             ]

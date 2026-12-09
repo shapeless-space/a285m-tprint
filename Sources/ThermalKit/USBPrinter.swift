@@ -10,16 +10,16 @@ public enum PrinterError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notFound: return "Printer not found. Is it switched on and connected by USB? tprint does not support Bluetooth."
+        case .notFound: return "USB printer not found. Is it switched on and connected by USB?"
         case .openFailed(let s): return "Cannot open printer: \(s)"
-        case .io(let s): return "USB I/O error: \(s)"
+        case .io(let s): return "Printer I/O error: \(s)"
         case .notReady(let s): return "Printer not ready: \(s)"
         }
     }
 }
 
 /// Raw USB connection to the printer's USB printer-class interface (bulk OUT 0x02 / bulk IN 0x81).
-public final class USBPrinter {
+public final class USBPrinter: PrinterConnection {
     public static let vendorID = 0x0483
     public static let productID = 0x5740
 
@@ -93,29 +93,4 @@ public final class USBPrinter {
         }
     }
 
-    /// Sends a query and returns decoded replies.
-    public func query(_ cmd: Data, timeout: TimeInterval = 0.5) throws -> [StatusMessage] {
-        try write(cmd)
-        return StatusMessage.parse(read(timeout: timeout))
-    }
-
-    public func status() throws -> PrinterStatus {
-        var st = PrinterStatus()
-        for q in [PrinterCommand.queryBattery, PrinterCommand.queryPaper, PrinterCommand.queryCover,
-                  PrinterCommand.queryTemperature, PrinterCommand.queryFirmware, PrinterCommand.querySerial] {
-            for m in try query(q) { st.apply(m) }
-        }
-        return st
-    }
-
-    /// Polls until the printer reports idle (`1A 0F 0C`), like the vendor driver's `waitFree`.
-    @discardableResult
-    public func waitUntilIdle(timeout: TimeInterval = 180) throws -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if try query(PrinterCommand.queryBusy, timeout: 1).contains(.idle) { return true }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        return false
-    }
 }
